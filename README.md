@@ -16,6 +16,10 @@ bun dev
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
 
+## Affiliate authentication
+
+The Affiliate portal uses the independent `/api/affiliate-auth` endpoints through the central API client at `src/lib/api.js`, with the browser-managed HTTP-only `affiliateToken` cookie. The backend must allow the frontend origin and credentials for cross-origin cookie sessions.
+
 You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
