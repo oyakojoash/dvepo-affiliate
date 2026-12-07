@@ -55,7 +55,7 @@ export default function Sidebar({ mobileOpen, onClose }) {
         <div className="mt-auto p-4">
           <div className="rounded-xl border border-white/10 bg-white/[0.04] p-4">
             <div className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-400" /><p className="text-xs font-semibold text-slate-200">Demo workspace</p></div>
-            <p className="mt-2 text-xs leading-5 text-slate-400">All activity and earnings shown are sample data.</p>
+            <p className="mt-2 text-xs leading-5 text-slate-400">Dashboard activity and statistics shown are sample data.</p>
           </div>
           <p className="px-2 pt-4 text-[11px] text-slate-500">Dvepo Affiliate · v1.0</p>
         </div>

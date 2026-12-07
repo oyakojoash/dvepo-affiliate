@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { afterEach } from "node:test";
-import { createProductReferral, createRecruitmentReferral } from "../src/app/services/referralService.js";
+import { createProductReferral, createRecruitmentReferral, retrieveProductReferrals } from "../src/app/services/referralService.js";
 import { getPromotionCatalog, getPromotions, joinPromotion } from "../src/app/services/promotionService.js";
 
 const originalFetch = globalThis.fetch;
@@ -34,6 +34,30 @@ test("product referral creation uses the promotion-only backend contract and cre
     promotionId: "0123456789abcdef01234567",
     productId: "abcdef0123456789abcdef01",
   });
+});
+
+test("simultaneous get-or-create calls for one joined promotion share a single request", async () => {
+  let calls = 0;
+  globalThis.fetch = async (url, options) => {
+    calls += 1;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const promotionId = JSON.parse(options.body).promotionId;
+    return new Response(JSON.stringify({ referral: {
+      id: "referral-dedupe",
+      referralCode: "P-AbCdEf0123456789",
+      promotionId,
+      productId: "abcdef0123456789abcdef01",
+      status: "active",
+    } }), { status: 200 });
+  };
+
+  const promotionId = "111111111111111111111111";
+  const [first, second] = await Promise.all([
+    createProductReferral(promotionId),
+    createProductReferral(promotionId),
+  ]);
+  assert.equal(calls, 1);
+  assert.deepEqual(first, second);
 });
 
 test("recruitment referral creation remains separate and sends no identity", async () => {
@@ -159,4 +183,73 @@ test("product referral creation receives the membership ID while join receives p
     { path: "/api/affiliate/promotions", body: { productId: "0123456789abcdef01234567" } },
     { path: "/api/affiliate/referrals", body: { promotionId: "aaaaaaaaaaaaaaaaaaaaaaaa" } },
   ]);
+});
+
+test("active memberships retrieve their codes by membership ID even when product is null", async () => {
+  const requests = [];
+  globalThis.fetch = async (url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    return new Response(JSON.stringify({ referral: {
+      id: `referral-${body.promotionId}`,
+      referralCode: "P-AbCdEf0123456789",
+      promotionId: body.promotionId,
+      productId: "abcdef0123456789abcdef01",
+      status: "active",
+    } }), { status: 200 });
+  };
+
+  const result = await retrieveProductReferrals([
+    { id: "aaaaaaaaaaaaaaaaaaaaaaaa", status: "active", product: null },
+    { id: "bbbbbbbbbbbbbbbbbbbbbbbb", status: "active", product: { id: "product-2" } },
+    { id: "cccccccccccccccccccccccc", status: "withdrawn", product: null },
+  ]);
+
+  assert.deepEqual(requests, [
+    { promotionId: "aaaaaaaaaaaaaaaaaaaaaaaa" },
+    { promotionId: "bbbbbbbbbbbbbbbbbbbbbbbb" },
+  ]);
+  assert.equal(result.referrals.aaaaaaaaaaaaaaaaaaaaaaaa.referralCode, "P-AbCdEf0123456789");
+  assert.equal(result.referrals.bbbbbbbbbbbbbbbbbbbbbbbb.referralCode, "P-AbCdEf0123456789");
+  assert.deepEqual(result.errors, {});
+});
+
+test("one failed referral request is returned as a visible per-membership error", async () => {
+  globalThis.fetch = async (_url, options) => {
+    const promotionId = JSON.parse(options.body).promotionId;
+    if (promotionId === "aaaaaaaaaaaaaaaaaaaaaaaa") {
+      return new Response(JSON.stringify({ message: "Referral service unavailable" }), { status: 503 });
+    }
+    return new Response(JSON.stringify({ referral: {
+      id: "existing-referral", referralCode: "P-ZyXwVu9876543210", promotionId,
+      productId: "abcdef0123456789abcdef01", status: "active",
+    } }), { status: 200 });
+  };
+
+  const result = await retrieveProductReferrals([
+    { id: "aaaaaaaaaaaaaaaaaaaaaaaa", status: "active", product: null },
+    { id: "bbbbbbbbbbbbbbbbbbbbbbbb", status: "active", product: null },
+  ]);
+  assert.match(result.errors.aaaaaaaaaaaaaaaaaaaaaaaa, /unavailable/i);
+  assert.equal(result.referrals.bbbbbbbbbbbbbbbbbbbbbbbb.referralCode, "P-ZyXwVu9876543210");
+});
+
+test("multiple joined products keep their own referral codes", async () => {
+  globalThis.fetch = async (_url, options) => {
+    const promotionId = JSON.parse(options.body).promotionId;
+    const isFirst = promotionId === "aaaaaaaaaaaaaaaaaaaaaaaa";
+    return new Response(JSON.stringify({ referral: {
+      id: `referral-${promotionId}`,
+      referralCode: isFirst ? "P-AbCdEf0123456789" : "P-ZyXwVu9876543210",
+      promotionId,
+      productId: isFirst ? "111111111111111111111111" : "222222222222222222222222",
+      status: "active",
+    } }), { status: 200 });
+  };
+  const result = await retrieveProductReferrals([
+    { id: "aaaaaaaaaaaaaaaaaaaaaaaa", status: "active", product: { id: "111111111111111111111111" } },
+    { id: "bbbbbbbbbbbbbbbbbbbbbbbb", status: "active", product: { id: "222222222222222222222222" } },
+  ]);
+  assert.equal(result.referrals.aaaaaaaaaaaaaaaaaaaaaaaa.referralCode, "P-AbCdEf0123456789");
+  assert.equal(result.referrals.bbbbbbbbbbbbbbbbbbbbbbbb.referralCode, "P-ZyXwVu9876543210");
 });

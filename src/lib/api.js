@@ -1,5 +1,12 @@
-const configuredApiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-export const API_BASE_URL = (configuredApiBaseUrl || "http://localhost:5000").replace(/\/+$/, "");
+const configuredApiBaseUrl = process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL;
+const defaultApiBaseUrl = process.env.NODE_ENV === "production"
+  ? "https://devpo-backend-production.up.railway.app"
+  : "http://localhost:5000";
+
+// Service paths already include /api, so keep the configured value at the host root.
+export const API_BASE_URL = (configuredApiBaseUrl || defaultApiBaseUrl)
+  .replace(/\/+$/, "")
+  .replace(/\/api$/i, "");
 
 export function resolveApiAssetUrl(reference) {
   if (typeof reference !== "string" || !reference.trim()) return null;

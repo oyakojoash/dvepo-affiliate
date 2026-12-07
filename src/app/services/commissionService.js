@@ -1,4 +1,43 @@
-import { commissions, commissionAdjustments, payoutHistory } from "../data/mock/commissions";
+import { commissions, commissionAdjustments, payoutHistory } from "../data/mock/commissions.js";
+import { apiRequest } from "../../lib/api.js";
+
+export async function getAffiliateFinancials({ signal, from, to } = {}) {
+  const params = new URLSearchParams();
+  if (from) params.set("from", from);
+  if (to) params.set("to", to);
+  const query = params.size ? `?${params}` : "";
+  const result = await apiRequest(`/api/affiliate/financials${query}`, { signal });
+  return {
+    summary: result?.summary && typeof result.summary === "object" && !Array.isArray(result.summary)
+      ? result.summary
+      : {},
+    earnings: Array.isArray(result?.earnings) ? result.earnings : [],
+    payouts: Array.isArray(result?.payouts) ? result.payouts : [],
+  };
+}
+
+export function createPayoutIdempotencyKey() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return `payout-${Date.now()}-${Math.random().toString(36).slice(2, 16)}`;
+}
+
+export async function requestAffiliatePayout(amountKsh, idempotencyKey = createPayoutIdempotencyKey()) {
+  const result = await apiRequest("/api/affiliate/financials/payouts", {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: { amountKsh },
+  });
+  if (!result?.payout || typeof result.payout.status !== "string" || !result.payout.status ||
+      !Number.isSafeInteger(result.payout.amountKsh) || result.payout.amountKsh < 1) {
+    throw new Error("The payout response could not be confirmed. Retry this request with the same amount.");
+  }
+  return result.payout;
+}
+
+export function formatFinancialAmount(amount) {
+  if (typeof amount !== "number" || !Number.isFinite(amount)) return "—";
+  return `KSh ${amount.toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
+}
 
 export const MERCHANT_COMMISSION_TIERS = {
   Free: { monthlyFeeKsh: 0, firstPurchaseRate: 0.30, repeatPurchaseRate: 0.20 },

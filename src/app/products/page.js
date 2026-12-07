@@ -7,7 +7,8 @@ import Header from "../components/layout/Header";
 import Sidebar from "../components/layout/Sidebar";
 import { useAffiliateAuth } from "../context/AffiliateAuthContext";
 import { getPromotionCatalog, getPromotions, joinPromotion } from "../services/promotionService";
-import { createProductReferral } from "../services/referralService";
+import { createProductReferral, retrieveProductReferrals } from "../services/referralService";
+import { copyProductReferralLink } from "../utils/referralLink";
 
 const PAGE_SIZE = 12;
 const formatPrice = (price, currency) => {
@@ -110,6 +111,43 @@ export default function ProductsPage() {
       controller.abort();
     };
   }, [serverSearch, category, currentPage, retryCount]);
+
+  useEffect(() => {
+    if (!products.length) return undefined;
+    let active = true;
+    const productIds = new Set(products.map((product) => product.id));
+    getPromotions()
+      .then(async (memberships) => {
+        if (!active) return;
+        const joined = memberships.filter((membership) =>
+          membership.status === "active" && membership.product?.id && productIds.has(membership.product.id),
+        );
+        const { referrals, errors } = await retrieveProductReferrals(joined);
+        if (!active) return;
+        setReferralByProduct((current) => ({
+          ...current,
+          ...Object.fromEntries(joined.filter((membership) => referrals[membership.id])
+            .map((membership) => [membership.product.id, referrals[membership.id]])),
+        }));
+        setActionErrorByProduct((current) => ({
+          ...current,
+          ...Object.fromEntries(joined.filter((membership) => errors[membership.id])
+            .map((membership) => [membership.product.id, errors[membership.id]])),
+        }));
+        for (const membership of joined) membershipByProduct.current[membership.product.id] = membership;
+      })
+      .catch((reason) => {
+        if (!active) return;
+        const message = reason?.message || "Joined promotions could not be loaded.";
+        setActionErrorByProduct((current) => ({
+          ...current,
+          ...Object.fromEntries(products.filter((product) => product.joined || product.membershipStatus === "active")
+            .map((product) => [product.id, message])),
+        }));
+        if (reason?.status === 401) void logout().catch(() => {});
+      });
+    return () => { active = false; };
+  }, [products, logout]);
 
   const visibleProducts = useMemo(() => {
     const search = query.trim().toLowerCase();
@@ -230,12 +268,12 @@ export default function ProductsPage() {
     setCopyStatusByProduct((current) => ({ ...current, [productId]: "" }));
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
-      await navigator.clipboard.writeText(referralCode);
-      setCopyStatusByProduct((current) => ({ ...current, [productId]: "Referral code copied." }));
+      await copyProductReferralLink(referralCode);
+      setCopyStatusByProduct((current) => ({ ...current, [productId]: "Referral link copied." }));
     } catch {
       setCopyStatusByProduct((current) => ({
         ...current,
-        [productId]: "Could not copy the code. Select and copy it manually.",
+        [productId]: "Could not copy the referral link. Please try again.",
       }));
     }
   }
@@ -280,9 +318,14 @@ export default function ProductsPage() {
                             {referralByProduct[product.id].referralCode}
                           </p>
                           <button type="button" onClick={() => handleCopyCode(product.id, referralByProduct[product.id].referralCode)} className="mt-3 rounded-md border border-cyan-200 bg-white px-3 py-2 text-sm font-semibold text-cyan-800 hover:bg-cyan-100">
-                            Copy Code
+                            Copy referral link
                           </button>
                           {copyStatusByProduct[product.id] && <p className="mt-2 text-xs text-cyan-900" role="status" aria-live="polite">{copyStatusByProduct[product.id]}</p>}
+                        </div>
+                      ) : product.joined || product.membershipStatus === "active" ? (
+                        <div className="rounded-lg border border-amber-100 bg-amber-50 p-3">
+                          <p className="text-sm text-amber-900">{actionErrorByProduct[product.id] || "Referral code is not available yet."}</p>
+                          <button type="button" disabled={operation !== null} onClick={() => handleCreateReferral(product)} className="mt-3 rounded-md border border-amber-200 bg-white px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:cursor-wait disabled:opacity-60">Retry referral code</button>
                         </div>
                       ) : (
                         <button type="button" disabled={operation !== null} onClick={() => handleCreateReferral(product)} className="w-full rounded-lg bg-cyan-600 px-4 py-3 text-sm font-semibold text-white transition hover:bg-cyan-700 disabled:cursor-wait disabled:opacity-60">
